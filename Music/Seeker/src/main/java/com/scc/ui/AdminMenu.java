@@ -22,35 +22,77 @@ public class AdminMenu {
     public void display(User admin){
         boolean loggedIn = true;
         while (loggedIn){
-            System.out.println("\n===========================================");
-            System.out.println("              ADMIN DASHBOARD                ");
+            System.out.println("\n=============================================");
+            System.out.println("               ADMIN DASHBOARD               ");
             System.out.println("=============================================");
-            System.out.println("1. View All Users");
-            System.out.println("2. View Pending User Approvals");
-            System.out.println("3. Approve User Registration");
-            System.out.println("4. Add New User");
-            System.out.println("5. Update User Role/ Status");
-            System.out.println("6. Delete User Account");
-            System.out.println("7. View System Audit Logs");
-            System.out.println("8. Logout");
+            System.out.println("1. Manage Users");
+            System.out.println("2. Pending User Approvals");
+            System.out.println("3. System Audit Logs");
+            System.out.println("4. Logout");
             System.out.print("Enter Choice: ");
 
             String choice = scanner.nextLine().trim();
 
             switch (choice){
-                case "1" -> viewAllUser();
-                case "2" -> viewPendingUsers();
-                case "3" -> approveUser(admin);
-                case "5" -> updateUser(admin);
-                case "7" -> auditLogMenu(admin);
+                case "1" -> manageUsersMenu(admin);
+                case "2" -> approvalsMenu(admin);
+                case "3" -> auditLogMenu(admin);
 
-                case "8" -> {
+                case "4" -> {
                     loggedIn = false;
+                    logDao.logAction(admin.user_id(), "LOGOUT",
+                            "Admin [" + admin.user_id() + "] logged out");
                     System.out.println(" -- Logged out. Goodbye, " + admin.full_name() + "!");
                 }
                 default -> System.out.println(" -- [ERROR] Invalid Option.");
             }
 
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // SUBMENUS
+    // ------------------------------------------------------------------
+
+    private void manageUsersMenu(User admin){
+        boolean back = false;
+
+        while (!back){
+            System.out.println("\n--- MANAGE USERS ---");
+            System.out.println("1. Add User");
+            System.out.println("2. View All Users");
+            System.out.println("3. Update User Role/Status");
+            System.out.println("4. Delete User");
+            System.out.println("0. Back");
+            System.out.print("Enter choice: ");
+
+            switch (scanner.nextLine().trim()){
+                case "1" -> addUser(admin);
+                case "2" -> viewAllUser();
+                case "3" -> updateUser(admin);
+                case "4" -> deleteUser(admin);
+                case "0" -> back = true;
+                default -> System.out.println(" -- [ERROR] Invalid Option.");
+            }
+        }
+    }
+
+    private void approvalsMenu(User admin){
+        boolean back = false;
+
+        while (!back){
+            System.out.println("\n--- PENDING USER APPROVALS ---");
+            System.out.println("1. View Pending Approvals");
+            System.out.println("2. Approve User Registration");
+            System.out.println("0. Back");
+            System.out.print("Enter choice: ");
+
+            switch (scanner.nextLine().trim()){
+                case "1" -> viewPendingUsers();
+                case "2" -> approveUser(admin);
+                case "0" -> back = true;
+                default -> System.out.println(" -- [ERROR] Invalid Option.");
+            }
         }
     }
 
@@ -128,10 +170,42 @@ public class AdminMenu {
             return;
         }
 
+        // UserDao.approveUser already prints its own success/failure message
         if(userDao.approveUser(userId)){
             logDao.logAction(admin.user_id(), "USER_APPROVED",
                     "Admin [" + admin.user_id() + "] approved account for User ID " + userId);
         }
+    }
+
+    // ------------------------------------------------------------------
+    // ADD / UPDATE / DEACTIVATE USER
+    // ------------------------------------------------------------------
+
+    private void addUser(User admin){
+        System.out.println("\n--- ADD NEW USER (enter 0 at any prompt to cancel) ---");
+
+        String fullName = readNonEmpty("Enter full name: ");
+        if(fullName == null){ System.out.println(" -> Operation Cancelled."); return; }
+
+        String email = readNewEmail();
+        if(email == null){ System.out.println(" -> Operation Cancelled."); return; }
+
+        String password = readPassword();
+        if(password == null){ System.out.println(" -> Operation Cancelled."); return; }
+
+        String role = readValidRole();
+        if(role == null){ System.out.println(" -> Operation Cancelled."); return; }
+
+        int newId = userDao.createUser(fullName, email, password, role, "ACTIVE");
+
+        if(newId == -1){
+            System.out.println(" -- [ERROR] User could not be created.");
+            return;
+        }
+
+        System.out.println(" -- User created and activated (ID " + newId + ").");
+        logDao.logAction(admin.user_id(), "USER_CREATED",
+                "Admin [" + admin.user_id() + "] created " + role + " account for User ID " + newId);
     }
 
     private void updateUser(User currentAdmin){
@@ -141,8 +215,6 @@ public class AdminMenu {
         if(users.isEmpty()){
             return;
         }
-
-
 
         int user_id = readIntInput("Enter selected ID to update (or 0 to cancel): ");
         if(user_id == 0){
@@ -175,6 +247,93 @@ public class AdminMenu {
         }
 
     }
+
+    // Lets the admin choose between deactivating (account stays, status
+    // becomes DEACTIVATED) and permanently deleting the row from the database.
+    private void deleteUser(User admin){
+        List<User> users = userDao.getAllUser();
+        displayUserTable(users, "SELECT USER TO DELETE / DEACTIVATE");
+
+        if(users.isEmpty()){
+            return;
+        }
+
+        int userId = readIntInput("Enter ID of account (or 0 to cancel): ");
+        if(userId == 0){
+            System.out.println(" -> Operation Cancelled.");
+            return;
+        }
+
+        if(userId == admin.user_id()){
+            System.out.println(" -> [WARNING] You cannot delete or deactivate your own account.");
+            return;
+        }
+
+        User target = users.stream()
+                .filter(u -> u.user_id() == userId)
+                .findFirst()
+                .orElse(null);
+
+        if(target == null){
+            System.out.println(" -> [ERROR] User ID not found.");
+            return;
+        }
+
+        System.out.println("\nSelected: " + target.full_name() + " (ID " + userId + ", " + target.status() + ")");
+        System.out.println("1. Deactivate (account stays, status becomes DEACTIVATED)");
+        System.out.println("2. Permanently Delete (removed from the database)");
+        System.out.println("0. Cancel");
+        System.out.print("Enter choice: ");
+
+        switch (scanner.nextLine().trim()){
+            case "1" -> deactivateUser(admin, target);
+            case "2" -> permanentlyDeleteUser(admin, target);
+            default -> System.out.println(" -> Operation Cancelled.");
+        }
+    }
+
+    private void deactivateUser(User admin, User target){
+        if("DEACTIVATED".equalsIgnoreCase(target.status())){
+            System.out.println(" -> This account is already deactivated.");
+            return;
+        }
+
+        System.out.print("Deactivate " + target.full_name() + " (ID " + target.user_id()
+                + ")? Type YES to confirm: ");
+        if(!scanner.nextLine().trim().equals("YES")){
+            System.out.println(" -> Operation Cancelled.");
+            return;
+        }
+
+        // UserDao.updateUserAndStatus already prints its own success/failure message
+        if(userDao.updateUserAndStatus(target.user_id(), target.role(), "DEACTIVATED")){
+            logDao.logAction(admin.user_id(), "USER_DEACTIVATED",
+                    "Admin [" + admin.user_id() + "] deactivated User ID " + target.user_id()
+                            + " (" + target.full_name() + ")");
+        }
+    }
+
+    private void permanentlyDeleteUser(User admin, User target){
+        System.out.println(" -> [WARNING] This permanently removes " + target.full_name()
+                + " and all of their log entries. It cannot be undone.");
+        System.out.print("Type DELETE to confirm: ");
+        if(!scanner.nextLine().trim().equals("DELETE")){
+            System.out.println(" -> Operation Cancelled. Nothing was deleted.");
+            return;
+        }
+
+        // UserDao.deleteUserPermanently already prints its own success/failure message
+        if(userDao.deleteUserPermanently(target.user_id())){
+            // logged under the admin's ID, so the deletion itself stays in the audit trail
+            logDao.logAction(admin.user_id(), "USER_DELETED",
+                    "Admin [" + admin.user_id() + "] permanently deleted User ID " + target.user_id()
+                            + " (" + target.full_name() + ", " + target.role() + ")");
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // INPUT HELPERS
+    // ------------------------------------------------------------------
 
     private String readValidRole(){
         while(true){
@@ -221,6 +380,47 @@ public class AdminMenu {
         }
 
 
+    }
+
+    private String readNonEmpty(String prompt){
+        while(true){
+            System.out.print(prompt);
+            String input = scanner.nextLine().trim();
+            if(input.equals("0")) return null;
+            if(!input.isEmpty()) return input;
+            System.out.println(" -> [ERROR] This field cannot be empty.");
+        }
+    }
+
+    private String readNewEmail(){
+        while(true){
+            System.out.print("Enter email: ");
+            String email = scanner.nextLine().trim();
+            if(email.equals("0")) return null;
+
+            if(!email.matches("^[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+$")){
+                System.out.println(" -> [ERROR] Invalid email format.");
+                continue;
+            }
+
+            boolean taken = userDao.getAllUser().stream()
+                    .anyMatch(u -> u.email() != null && u.email().equalsIgnoreCase(email));
+            if(taken){
+                System.out.println(" -> [ERROR] That email is already registered.");
+                continue;
+            }
+            return email;
+        }
+    }
+
+    private String readPassword(){
+        while(true){
+            System.out.print("Enter password (min 6 characters): ");
+            String pw = scanner.nextLine();
+            if(pw.trim().equals("0")) return null;
+            if(pw.length() >= 6) return pw;
+            System.out.println(" -> [ERROR] Password must be at least 6 characters.");
+        }
     }
 
     // ------------------------------------------------------------------

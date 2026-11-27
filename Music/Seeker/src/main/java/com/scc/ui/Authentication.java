@@ -116,6 +116,7 @@ public class Authentication {
             switch (user.role().toUpperCase()){
                 case "ADMINISTRATOR" -> new AdminMenu(userDao, scanner).display(user);
                 case "EMPLOYER" -> new EmployerMenu(scanner).display(user);
+                case "STUDENT FREELANCER" -> new StudentMenu(scanner).display(user);
                 default -> System.out.println(" -- Account role not found! -- ");
             }
         }

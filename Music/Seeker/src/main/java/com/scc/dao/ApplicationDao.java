@@ -185,6 +185,40 @@ public class ApplicationDao {
     }
 
     // ------------------------------------------------------------------
+    // STUDENT SIDE
+    // ------------------------------------------------------------------
+
+    /**
+     * A student applies to a gig. Fails if the gig is no longer open or the
+     * student already applied. Errors are printed here; the caller prints success.
+     */
+    public boolean apply(int gigId, int studentId, String message){
+        String sql = "INSERT INTO Applications(gig_id, student_id, message) "
+                + "SELECT g.gig_id, ?, ? FROM Gigs g "
+                + "WHERE g.gig_id = ? AND g.status = 'Open' AND g.deadline >= date('now', 'localtime')";
+
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(sql)) {
+
+            pstmt.setInt(1, studentId);
+            pstmt.setString(2, message);
+            pstmt.setInt(3, gigId);
+
+            if (pstmt.executeUpdate() > 0) return true;
+
+            System.out.println(" -> [ERROR] This gig is no longer open for applications.");
+
+        } catch (SQLException e) {
+            if (e.getMessage() != null && e.getMessage().contains("UNIQUE")) {
+                System.out.println(" -> [ERROR] You have already applied to this gig.");
+            } else {
+                System.err.println("Error submitting application: " + e.getMessage());
+            }
+        }
+        return false;
+    }
+
+    // ------------------------------------------------------------------
     // helpers
     // ------------------------------------------------------------------
 

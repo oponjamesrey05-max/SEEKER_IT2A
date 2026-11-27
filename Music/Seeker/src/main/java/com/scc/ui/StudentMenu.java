@@ -1,8 +1,18 @@
 package com.scc.ui;
 
 import com.scc.dao.ActivityLogDao;
+import com.scc.dao.ApplicationDao;
+import com.scc.dao.GigDao;
+import com.scc.dao.ReviewDao;
+import com.scc.dao.StudentProfileDao;
+import com.scc.model.GigListing;
+import com.scc.model.StudentProfile;
 import com.scc.model.User;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Scanner;
 
 /**
@@ -11,8 +21,14 @@ import java.util.Scanner;
  */
 public class StudentMenu {
 
+    private static final String[] CATEGORIES = GigDao.CATEGORIES;
+
     private final Scanner scanner;
     private final ActivityLogDao logDao = new ActivityLogDao();
+    private final StudentProfileDao profileDao = new StudentProfileDao();
+    private final ReviewDao reviewDao = new ReviewDao();
+    private final GigDao gigDao = new GigDao();
+    private final ApplicationDao appDao = new ApplicationDao();
 
     public StudentMenu(Scanner scanner){
         this.scanner = scanner;
@@ -62,8 +78,8 @@ public class StudentMenu {
             System.out.print("Enter choice: ");
 
             switch (scanner.nextLine().trim()){
-                case "1" -> comingSoon("View My Profile");
-                case "2" -> comingSoon("Create / Edit Profile");
+                case "1" -> viewMyProfile(student);
+                case "2" -> editProfile(student);
                 case "0" -> back = true;
                 default -> System.out.println(" -- [ERROR] Invalid Option.");
             }
@@ -84,11 +100,11 @@ public class StudentMenu {
             System.out.print("Enter choice: ");
 
             switch (scanner.nextLine().trim()){
-                case "1" -> comingSoon("View All Open Gigs");
-                case "2" -> comingSoon("Search by Category");
-                case "3" -> comingSoon("Search by Pay Range");
-                case "4" -> comingSoon("Search by Deadline");
-                case "5" -> comingSoon("Apply to a Gig");
+                case "1" -> viewAllOpenGigs(student);
+                case "2" -> searchByCategory(student);
+                case "3" -> searchByPayRange(student);
+                case "4" -> searchByDeadline(student);
+                case "5" -> applyToGigScreen(student);
                 case "0" -> back = true;
                 default -> System.out.println(" -- [ERROR] Invalid Option.");
             }
@@ -114,6 +130,388 @@ public class StudentMenu {
                 default -> System.out.println(" -- [ERROR] Invalid Option.");
             }
         }
+    }
+
+    // ------------------------------------------------------------------
+    // MY PROFILE
+    // ------------------------------------------------------------------
+
+    private void viewMyProfile(User student){
+        StudentProfile profile = profileDao.getByUserId(student.user_id());
+
+        System.out.println("\n================== MY PROFILE ==================");
+        System.out.println("Name         : " + student.full_name());
+        System.out.println("Email        : " + student.email());
+
+        if (profile == null) {
+            System.out.println("\n(You haven't created a profile yet.)");
+            System.out.println("Choose 'Create / Edit Profile' so employers can see your skills.");
+        } else {
+            System.out.println("Course / Year: " + orDash(profile.course_year()));
+            System.out.println("Skills       : " + orDash(profile.skills()));
+            System.out.println("Availability : " + orDash(profile.availability()));
+            System.out.println("Bio          : " + orDash(profile.bio()));
+        }
+
+        double avg = reviewDao.getAverageRating(student.user_id());
+        if (avg < 0) {
+            System.out.println("Rating       : No ratings yet");
+        } else {
+            int count = reviewDao.getReviewsForUser(student.user_id()).size();
+            System.out.println(String.format("Rating       : %.1f / 5 (%d review%s)",
+                    avg, count, count == 1 ? "" : "s"));
+        }
+        System.out.println("================================================");
+    }
+
+    private void editProfile(User student){
+        StudentProfile current = profileDao.getByUserId(student.user_id());
+        boolean isNew = (current == null);
+
+        if (isNew) {
+            System.out.println("\n--- CREATE PROFILE (enter 0 at any prompt to cancel) ---");
+        } else {
+            System.out.println("\n--- EDIT PROFILE (press Enter to keep the current value, 0 to cancel) ---");
+        }
+
+        String course = readField("Course & Year (e.g. BSIT - 3rd Year)",
+                isNew ? null : current.course_year(), 40, true);
+        if (course == null) { System.out.println(" -> Operation Cancelled."); return; }
+
+        String skills = readField("Skills (separate with commas, e.g. Photoshop, Encoding, Tutoring)",
+                isNew ? null : current.skills(), 200, true);
+        if (skills == null) { System.out.println(" -> Operation Cancelled."); return; }
+
+        String availability = readField("Availability (e.g. Weekends, after 5 PM)",
+                isNew ? null : current.availability(), 100, true);
+        if (availability == null) { System.out.println(" -> Operation Cancelled."); return; }
+
+        String bio = readField("Short bio (optional, Enter to skip, - to clear)",
+                isNew ? null : current.bio(), 300, false);
+        if (bio == null) { System.out.println(" -> Operation Cancelled."); return; }
+
+        if (profileDao.saveProfile(student.user_id(), course, skills, availability, bio)) {
+            System.out.println(" -- Profile " + (isNew ? "created" : "updated") + " successfully.");
+            logDao.logAction(student.user_id(), isNew ? "PROFILE_CREATED" : "PROFILE_UPDATED",
+                    "Student [" + student.user_id() + "] " + (isNew ? "created" : "updated") + " their profile");
+        } else {
+            System.out.println(" -- [ERROR] Profile could not be saved.");
+        }
+    }
+
+    /**
+     * Reads one profile field.
+     * Returns null if the student typed 0 (cancel), the typed text, the current
+     * value if Enter was pressed on an existing profile, or "" for an empty optional field.
+     */
+    private String readField(String label, String current, int maxLength, boolean required){
+        while (true) {
+            String prompt = label;
+            if (current != null && !current.isBlank()) {
+                prompt += " [" + cut(current, 40) + "]";
+            }
+            System.out.print(prompt + ": ");
+            String input = scanner.nextLine().trim();
+
+            if (input.equals("0")) return null;
+
+            if (input.isEmpty()) {
+                if (current != null && !current.isBlank()) return current;
+                if (required) {
+                    System.out.println(" -> [ERROR] This field cannot be empty.");
+                    continue;
+                }
+                return "";
+            }
+
+            if (input.equals("-") && !required) return "";
+
+            if (input.length() > maxLength) {
+                System.out.println(" -> [ERROR] Too long (" + input.length() + " characters). Maximum is " + maxLength + ".");
+                continue;
+            }
+
+            return input;
+        }
+    }
+
+    // shortens long text with "..." so prompts stay on one line
+    private String cut(String text, int max){
+        if (text == null) return "";
+        return text.length() <= max ? text : text.substring(0, max - 3) + "...";
+    }
+
+    private String orDash(String text){
+        return (text == null || text.isBlank()) ? "-" : text;
+    }
+
+    // ------------------------------------------------------------------
+    // BROWSE GIGS
+    // ------------------------------------------------------------------
+
+    private void viewAllOpenGigs(User student){
+        browse(student, gigDao.searchOpenGigs(null, null, null, null), " ALL OPEN GIGS ");
+    }
+
+    private void applyToGigScreen(User student){
+        browse(student, gigDao.searchOpenGigs(null, null, null, null), " APPLY TO A GIG ");
+    }
+
+    private void searchByCategory(User student){
+        System.out.println("\nCategories:");
+        for (int i = 0; i < CATEGORIES.length; i++) {
+            System.out.println("  " + (i + 1) + ". " + CATEGORIES[i]);
+        }
+
+        while (true) {
+            System.out.print("Choose category [0 to cancel]: ");
+            String input = scanner.nextLine().trim();
+
+            if (input.equals("0")) {
+                System.out.println(" -> Operation Cancelled.");
+                return;
+            }
+
+            try {
+                int n = Integer.parseInt(input);
+                if (n >= 1 && n <= CATEGORIES.length) {
+                    String category = CATEGORIES[n - 1];
+                    browse(student, gigDao.searchOpenGigs(category, null, null, null),
+                            " OPEN GIGS: " + category.toUpperCase() + " ");
+                    return;
+                }
+            } catch (NumberFormatException ignored) {
+                // falls through to the error message
+            }
+            System.out.println(" -> [ERROR] Choose a number from 1 to " + CATEGORIES.length + ".");
+        }
+    }
+
+    private void searchByPayRange(User student){
+        Double min = readOptionalPay("Minimum pay in PHP (press Enter for no minimum): ");
+        Double max = readOptionalPay("Maximum pay in PHP (press Enter for no maximum): ");
+
+        if (min != null && max != null && max < min) {
+            System.out.println(" -> [ERROR] The maximum can't be lower than the minimum.");
+            return;
+        }
+
+        String title;
+        if (min == null && max == null) {
+            title = " ALL OPEN GIGS ";
+        } else if (max == null) {
+            title = " OPEN GIGS PAYING PHP " + money(min) + " AND UP ";
+        } else if (min == null) {
+            title = " OPEN GIGS PAYING UP TO PHP " + money(max) + " ";
+        } else {
+            title = " OPEN GIGS PAYING PHP " + money(min) + " - " + money(max) + " ";
+        }
+
+        browse(student, gigDao.searchOpenGigs(null, min, max, null), title);
+    }
+
+    private void searchByDeadline(User student){
+        while (true) {
+            System.out.print("Show gigs due on or before (YYYY-MM-DD, 0 to cancel): ");
+            String input = scanner.nextLine().trim();
+
+            if (input.equals("0")) {
+                System.out.println(" -> Operation Cancelled.");
+                return;
+            }
+
+            try {
+                LocalDate date = LocalDate.parse(input);
+                if (date.isBefore(LocalDate.now())) {
+                    System.out.println(" -> [ERROR] That date has already passed.");
+                } else {
+                    browse(student, gigDao.searchOpenGigs(null, null, null, date.toString()),
+                            " OPEN GIGS DUE BY " + date + " ");
+                    return;
+                }
+            } catch (DateTimeParseException e) {
+                System.out.println(" -> [ERROR] Use the format YYYY-MM-DD (e.g. 2026-12-15).");
+            }
+        }
+    }
+
+    /** Shows a list of gigs, then lets the student open one and apply to it. */
+    private void browse(User student, List<GigListing> gigs, String title){
+        displayGigTable(gigs, title);
+
+        if (gigs.isEmpty()) {
+            return;
+        }
+
+        int id = readIntInput("Enter Gig ID to view details & apply (or 0 to go back): ");
+        if (id == 0) {
+            return;
+        }
+
+        GigListing selected = null;
+        for (GigListing g : gigs) {
+            if (g.gig_id() == id) {
+                selected = g;
+                break;
+            }
+        }
+
+        if (selected == null) {
+            System.out.println(" -> [ERROR] Gig ID not found in the list above.");
+            return;
+        }
+
+        showGigDetails(selected);
+
+        System.out.print("Type APPLY to apply for this gig (anything else to go back): ");
+        if (scanner.nextLine().trim().equalsIgnoreCase("APPLY")) {
+            applyToGig(student, selected);
+        }
+    }
+
+    private void applyToGig(User student, GigListing gig){
+        // employers look at the profile when choosing, so a profile comes first
+        StudentProfile profile = profileDao.getByUserId(student.user_id());
+        if (profile == null) {
+            System.out.println(" -> [ERROR] Create your profile first (My Profile > Create / Edit Profile).");
+            return;
+        }
+
+        String message;
+        while (true) {
+            System.out.print("Message to the employer (optional, Enter to skip, max 200 characters): ");
+            message = scanner.nextLine().trim();
+            if (message.length() <= 200) break;
+            System.out.println(" -> [ERROR] Too long (" + message.length() + " characters). Maximum is 200.");
+        }
+
+        if (appDao.apply(gig.gig_id(), student.user_id(), message)) {
+            System.out.println(" -- Application sent for '" + gig.title() + "'. Track it under My Applications.");
+            logDao.logAction(student.user_id(), "APPLICATION_SUBMITTED",
+                    "Student [" + student.user_id() + "] applied to gig ID " + gig.gig_id()
+                            + " ('" + gig.title() + "')");
+        }
+    }
+
+    private void showGigDetails(GigListing gig){
+        System.out.println("\n================== GIG DETAILS ==================");
+        System.out.println("Gig ID     : " + gig.gig_id());
+        System.out.println("Title      : " + gig.title());
+        System.out.println("Category   : " + gig.category());
+        System.out.println("Employer   : " + gig.employer_name());
+        System.out.println("Pay        : PHP " + money(gig.pay_amount()));
+        System.out.println("Deadline   : " + gig.deadline());
+
+        List<String> lines = wrap(gig.description(), 60);
+        for (int i = 0; i < lines.size(); i++) {
+            System.out.println((i == 0 ? "Description: " : "             ") + lines.get(i));
+        }
+        System.out.println("=================================================");
+    }
+
+    private void displayGigTable(List<GigListing> gigs, String title){
+        System.out.println("\n=====================" + title + "========================");
+        if (gigs.isEmpty()) {
+            System.out.println("-- No gigs found.");
+            return;
+        }
+
+        // column widths: ID, TITLE, CATEGORY, PAY, DEADLINE, EMPLOYER
+        String border = "+" + "-".repeat(6) + "+" + "-".repeat(24) + "+" + "-".repeat(20)
+                + "+" + "-".repeat(14) + "+" + "-".repeat(12) + "+" + "-".repeat(20) + "+";
+        String format = "| %-4s | %-22s | %-18s | %12s | %-10s | %-18s |%n";
+
+        System.out.println(border);
+        System.out.printf(format, "ID", "TITLE", "CATEGORY", "PAY (PHP)", "DEADLINE", "EMPLOYER");
+        System.out.println(border);
+
+        for (GigListing g : gigs) {
+            System.out.printf(format,
+                    g.gig_id(),
+                    cut(g.title(), 22),
+                    cut(g.category(), 18),
+                    cut(money(g.pay_amount()), 12),
+                    cut(g.deadline(), 10),
+                    cut(g.employer_name(), 18));
+        }
+
+        System.out.println(border);
+        System.out.println("Total: " + gigs.size());
+    }
+
+    /** Returns the amount typed, or null if Enter was pressed (meaning "no limit"). */
+    private Double readOptionalPay(String prompt){
+        while (true) {
+            System.out.print(prompt);
+            String input = scanner.nextLine().trim();
+
+            if (input.isEmpty()) return null;
+
+            try {
+                double value = Double.parseDouble(input.replace(",", ""));
+                if (Double.isFinite(value) && value >= 0) {
+                    return value;
+                }
+            } catch (NumberFormatException ignored) {
+                // falls through to the error message
+            }
+            System.out.println(" -> [ERROR] Enter an amount like 500 or 1500.50, or press Enter to skip.");
+        }
+    }
+
+    private int readIntInput(String prompt){
+        while (true) {
+            System.out.print(prompt);
+            String input = scanner.nextLine().trim();
+            try {
+                return Integer.parseInt(input);
+            } catch (NumberFormatException e) {
+                System.out.println(" -> [ERROR] Please enter a valid number.");
+            }
+        }
+    }
+
+    private String money(double amount){
+        return String.format("%,.2f", amount);
+    }
+
+    // splits text into lines of at most `width` characters, breaking at spaces
+    private List<String> wrap(String text, int width){
+        List<String> lines = new ArrayList<>();
+
+        if (text == null || text.isBlank()) {
+            lines.add("-");
+            return lines;
+        }
+
+        StringBuilder line = new StringBuilder();
+
+        for (String word : text.split("\\s+")) {
+            while (word.length() > width) {
+                if (line.length() > 0) {
+                    lines.add(line.toString());
+                    line.setLength(0);
+                }
+                lines.add(word.substring(0, width));
+                word = word.substring(width);
+            }
+
+            if (line.length() > 0 && line.length() + 1 + word.length() > width) {
+                lines.add(line.toString());
+                line.setLength(0);
+            }
+
+            if (line.length() > 0) {
+                line.append(' ');
+            }
+            line.append(word);
+        }
+
+        if (line.length() > 0) {
+            lines.add(line.toString());
+        }
+
+        return lines;
     }
 
     // ------------------------------------------------------------------

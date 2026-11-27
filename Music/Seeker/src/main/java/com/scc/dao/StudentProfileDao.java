@@ -33,4 +33,41 @@ public class StudentProfileDao {
         }
         return null;
     }
+
+    /** Creates the student's profile, or updates it if one already exists. */
+    public boolean saveProfile(int userId, String courseYear, String skills, String availability, String bio){
+        String updateSql = "UPDATE Student_Profiles SET course_year = ?, skills = ?, availability = ?, bio = ? "
+                + "WHERE user_id = ?";
+        String insertSql = "INSERT INTO Student_Profiles(user_id, course_year, skills, availability, bio) "
+                + "VALUES(?, ?, ?, ?, ?)";
+
+        try (Connection conn = DatabaseConnection.getConnection()) {
+
+            try (PreparedStatement upd = conn.prepareStatement(updateSql)) {
+                upd.setString(1, courseYear);
+                upd.setString(2, skills);
+                upd.setString(3, availability);
+                upd.setString(4, bio);
+                upd.setInt(5, userId);
+                if (upd.executeUpdate() > 0) {
+                    return true;
+                }
+            }
+
+            // no row was updated, so this student has no profile yet
+            try (PreparedStatement ins = conn.prepareStatement(insertSql)) {
+                ins.setInt(1, userId);
+                ins.setString(2, courseYear);
+                ins.setString(3, skills);
+                ins.setString(4, availability);
+                ins.setString(5, bio);
+                ins.executeUpdate();
+                return true;
+            }
+
+        } catch (SQLException e) {
+            System.err.println("Error saving student profile: " + e.getMessage());
+            return false;
+        }
+    }
 }

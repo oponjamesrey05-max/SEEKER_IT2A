@@ -19,9 +19,7 @@ import java.util.Scanner;
 
 public class EmployerMenu {
 
-    private static final String[] CATEGORIES = {
-            "Graphic Design", "Encoding / Data Entry", "Tutoring", "Social Media", "Other"
-    };
+    private static final String[] CATEGORIES = GigDao.CATEGORIES;
 
     private final Scanner scanner;
     private final GigDao gigDao = new GigDao();

@@ -1,12 +1,18 @@
 package com.scc.dao;
 
 import com.scc.model.Gig;
+import com.scc.model.GigListing;
 
 import java.sql.*;
 import java.util.ArrayList;
 import java.util.List;
 
 public class GigDao {
+
+    /** The only categories a gig can have. Shared by the employer and student menus. */
+    public static final String[] CATEGORIES = {
+            "Graphic Design", "Encoding / Data Entry", "Tutoring", "Social Media", "Other"
+    };
 
     public static final String STATUS_OPEN = "Open";
     public static final String STATUS_FILLED = "Filled";
@@ -137,5 +143,65 @@ public class GigDao {
             System.err.println("Error closing expired gigs: " + e.getMessage());
             return -1;
         }
+    }
+
+    /**
+     * Gigs a student can apply to: Open, deadline not passed, employer account Active.
+     * Every filter is optional; pass null to skip it.
+     */
+    public List<GigListing> searchOpenGigs(String category, Double minPay, Double maxPay, String dueOnOrBefore){
+        List<GigListing> gigs = new ArrayList<>();
+        List<Object> params = new ArrayList<>();
+
+        StringBuilder sql = new StringBuilder(
+                "SELECT g.gig_id, g.title, g.category, g.description, g.pay_amount, g.deadline, "
+                        + "u.full_name AS employer_name "
+                        + "FROM Gigs g JOIN Users u ON g.employer_id = u.user_id "
+                        + "WHERE g.status = 'Open' AND g.deadline >= date('now', 'localtime') "
+                        + "AND u.status = 'Active' ");
+
+        if (category != null) {
+            sql.append("AND g.category = ? ");
+            params.add(category);
+        }
+        if (minPay != null) {
+            sql.append("AND g.pay_amount >= ? ");
+            params.add(minPay);
+        }
+        if (maxPay != null) {
+            sql.append("AND g.pay_amount <= ? ");
+            params.add(maxPay);
+        }
+        if (dueOnOrBefore != null) {
+            sql.append("AND g.deadline <= ? ");
+            params.add(dueOnOrBefore);
+        }
+
+        sql.append("ORDER BY g.deadline ASC, g.gig_id DESC");
+
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(sql.toString())) {
+
+            for (int i = 0; i < params.size(); i++) {
+                pstmt.setObject(i + 1, params.get(i));
+            }
+
+            try (ResultSet rs = pstmt.executeQuery()) {
+                while (rs.next()) {
+                    gigs.add(new GigListing(
+                            rs.getInt("gig_id"),
+                            rs.getString("title"),
+                            rs.getString("category"),
+                            rs.getString("description"),
+                            rs.getDouble("pay_amount"),
+                            rs.getString("deadline"),
+                            rs.getString("employer_name")
+                    ));
+                }
+            }
+        } catch (SQLException e) {
+            System.err.println("Error searching gigs: " + e.getMessage());
+        }
+        return gigs;
     }
 }

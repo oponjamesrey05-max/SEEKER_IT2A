@@ -117,6 +117,7 @@ public class Authentication {
                 case "ADMINISTRATOR" -> new AdminMenu(userDao, scanner).display(user);
                 case "EMPLOYER" -> new EmployerMenu(scanner).display(user);
                 case "STUDENT FREELANCER" -> new StudentMenu(scanner).display(user);
+                case "STUDENT EMPLOYMENT LIAISON" -> new LiaisonMenu(scanner).display(user);
                 default -> System.out.println(" -- Account role not found! -- ");
             }
         }

@@ -5,6 +5,7 @@ import com.scc.dao.ApplicationDao;
 import com.scc.dao.GigDao;
 import com.scc.dao.ReviewDao;
 import com.scc.dao.StudentProfileDao;
+import com.scc.dao.VerificationDao;
 import com.scc.model.GigListing;
 import com.scc.model.MyApplication;
 import com.scc.model.Review;
@@ -32,6 +33,7 @@ public class StudentMenu {
     private final ReviewDao reviewDao = new ReviewDao();
     private final GigDao gigDao = new GigDao();
     private final ApplicationDao appDao = new ApplicationDao();
+    private final VerificationDao verificationDao = new VerificationDao();
 
     public StudentMenu(Scanner scanner){
         this.scanner = scanner;
@@ -373,6 +375,12 @@ public class StudentMenu {
     }
 
     private void applyToGig(User student, GigListing gig){
+        // the Liaison must confirm enrollment and academic standing before a student can apply
+        if (!verificationDao.isVerified(student.user_id())) {
+            System.out.println(" -> [ERROR] You can't apply yet. The Student Employment Liaison must verify your enrollment first.");
+            return;
+        }
+
         // employers look at the profile when choosing, so a profile comes first
         StudentProfile profile = profileDao.getByUserId(student.user_id());
         if (profile == null) {

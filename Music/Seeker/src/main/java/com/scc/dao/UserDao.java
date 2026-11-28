@@ -357,6 +357,7 @@ public class UserDao {
     public boolean deleteUserPermanently(int userId){
         String deleteLogs = "DELETE FROM activity_logs WHERE user_id = ?";
         String deleteProfile = "DELETE FROM Student_Profiles WHERE user_id = ?";
+        String deleteVerification = "DELETE FROM Student_Verifications WHERE student_id = ?";
         String deleteUser = "DELETE FROM Users WHERE user_id = ?";
 
         try (Connection conn = DatabaseConnection.getConnection()) {
@@ -364,6 +365,7 @@ public class UserDao {
 
             try (PreparedStatement logStmt = conn.prepareStatement(deleteLogs);
                  PreparedStatement profileStmt = conn.prepareStatement(deleteProfile);
+                 PreparedStatement verifyStmt = conn.prepareStatement(deleteVerification);
                  PreparedStatement userStmt = conn.prepareStatement(deleteUser)) {
 
                 logStmt.setInt(1, userId);
@@ -371,6 +373,9 @@ public class UserDao {
 
                 profileStmt.setInt(1, userId);
                 profileStmt.executeUpdate();
+
+                verifyStmt.setInt(1, userId);
+                verifyStmt.executeUpdate();
 
                 userStmt.setInt(1, userId);
                 int rows = userStmt.executeUpdate();

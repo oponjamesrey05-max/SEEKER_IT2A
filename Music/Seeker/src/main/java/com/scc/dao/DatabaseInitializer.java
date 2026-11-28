@@ -34,6 +34,18 @@ public class DatabaseInitializer {
                         + "FOREIGN KEY (user_id) REFERENCES Users(user_id)"
                         + ")");
 
+        createTable("Student_Verifications",
+                "CREATE TABLE IF NOT EXISTS Student_Verifications ("
+                        + "verification_id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                        + "student_id INTEGER NOT NULL UNIQUE, "
+                        + "status TEXT NOT NULL, "
+                        + "remarks TEXT, "
+                        + "verified_by INTEGER NOT NULL, "
+                        + "date_verified DATETIME DEFAULT (datetime('now', 'localtime')), "
+                        + "FOREIGN KEY (student_id) REFERENCES Users(user_id), "
+                        + "FOREIGN KEY (verified_by) REFERENCES Users(user_id)"
+                        + ")");
+
         createTable("Gigs",
                 "CREATE TABLE IF NOT EXISTS Gigs ("
                         + "gig_id INTEGER PRIMARY KEY AUTOINCREMENT, "

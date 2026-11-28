@@ -6,8 +6,11 @@ import com.scc.dao.GigDao;
 import com.scc.dao.ReviewDao;
 import com.scc.dao.StudentProfileDao;
 import com.scc.model.GigListing;
+import com.scc.model.MyApplication;
+import com.scc.model.Review;
 import com.scc.model.StudentProfile;
 import com.scc.model.User;
+import com.scc.model.WorkEntry;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
@@ -51,7 +54,7 @@ public class StudentMenu {
                 case "1" -> profileMenu(student);
                 case "2" -> browseGigsMenu(student);
                 case "3" -> applicationsMenu(student);
-                case "4" -> comingSoon("Work History & Earnings");
+                case "4" -> viewWorkHistoryAndEarnings(student);
                 case "5" -> {
                     loggedIn = false;
                     logDao.logAction(student.user_id(), "LOGOUT",
@@ -123,9 +126,9 @@ public class StudentMenu {
             System.out.print("Enter choice: ");
 
             switch (scanner.nextLine().trim()){
-                case "1" -> comingSoon("View My Applications & Status");
-                case "2" -> comingSoon("Submit Completed Work");
-                case "3" -> comingSoon("Mark Payment as Received");
+                case "1" -> viewMyApplications(student);
+                case "2" -> submitCompletedWork(student);
+                case "3" -> markPaymentReceived(student);
                 case "0" -> back = true;
                 default -> System.out.println(" -- [ERROR] Invalid Option.");
             }
@@ -512,6 +515,256 @@ public class StudentMenu {
         }
 
         return lines;
+    }
+
+    // ------------------------------------------------------------------
+    // MY APPLICATIONS
+    // ------------------------------------------------------------------
+
+    private void viewMyApplications(User student){
+        List<MyApplication> apps = appDao.getByStudent(student.user_id(), null);
+        displayApplicationTable(apps, " MY APPLICATIONS ");
+
+        if (apps.isEmpty()) {
+            return;
+        }
+
+        MyApplication app = pickApplication(apps, "Enter Application ID for details (or 0 to go back): ");
+        if (app == null) {
+            return;
+        }
+
+        System.out.println("\n================ APPLICATION DETAILS ================");
+        System.out.println("Application ID: " + app.application_id());
+        System.out.println("Gig           : " + app.gig_title());
+        System.out.println("Employer      : " + app.employer_name());
+        System.out.println("Pay           : PHP " + money(app.pay_amount()));
+        System.out.println("Deadline      : " + app.deadline());
+        System.out.println("Applied on    : " + dateOnly(app.date_applied()));
+        System.out.println("Your message  : " + orDash(app.message()));
+        System.out.println("Status        : " + app.status());
+        System.out.println("Next step     : " + nextStep(app.status()));
+        System.out.println("=====================================================");
+    }
+
+    private void submitCompletedWork(User student){
+        List<MyApplication> accepted = appDao.getByStudent(student.user_id(), ApplicationDao.ACCEPTED);
+        displayApplicationTable(accepted, " GIGS YOU CAN SUBMIT WORK FOR ");
+
+        if (accepted.isEmpty()) {
+            System.out.println("(Gigs show up here once an employer accepts your application.)");
+            return;
+        }
+
+        MyApplication app = pickApplication(accepted, "Enter Application ID to submit work for (or 0 to cancel): ");
+        if (app == null) {
+            return;
+        }
+
+        if (!confirm("Submit your completed work for '" + cut(app.gig_title(), 30) + "'?")) {
+            System.out.println(" -> Operation Cancelled.");
+            return;
+        }
+
+        if (appDao.submitWork(app.application_id(), student.user_id())) {
+            System.out.println(" -- Work submitted. " + app.employer_name() + " will review it.");
+            logStatusChange(student, app, ApplicationDao.ACCEPTED, ApplicationDao.WORK_SUBMITTED);
+        }
+    }
+
+    private void markPaymentReceived(User student){
+        List<MyApplication> approved = appDao.getByStudent(student.user_id(), ApplicationDao.EMPLOYER_APPROVED);
+        displayApplicationTable(approved, " APPROVED WORK - AWAITING YOUR PAYMENT ");
+
+        if (approved.isEmpty()) {
+            System.out.println("(Gigs show up here once an employer approves your submitted work.)");
+            return;
+        }
+
+        MyApplication app = pickApplication(approved, "Enter Application ID to mark as paid (or 0 to cancel): ");
+        if (app == null) {
+            return;
+        }
+
+        System.out.println("Payments happen outside this system. Only confirm if you have really");
+        System.out.println("received PHP " + money(app.pay_amount()) + " from " + app.employer_name() + ".");
+
+        if (!confirm("Mark payment as received?")) {
+            System.out.println(" -> Operation Cancelled.");
+            return;
+        }
+
+        if (appDao.markPaymentReceived(app.application_id(), student.user_id())) {
+            System.out.println(" -- Payment marked as received. The employer can now close the gig.");
+            logStatusChange(student, app, ApplicationDao.EMPLOYER_APPROVED, ApplicationDao.PAYMENT_RECEIVED);
+        }
+    }
+
+    private void logStatusChange(User student, MyApplication app, String from, String to){
+        logDao.logAction(student.user_id(), "APPLICATION_STATUS",
+                "Student [" + student.user_id() + "] changed application " + app.application_id()
+                        + " (gig '" + app.gig_title() + "') from " + from + " to " + to);
+    }
+
+    private String nextStep(String status){
+        if (status == null) return "-";
+
+        return switch (status){
+            case ApplicationDao.PENDING -> "Waiting for the employer to accept or reject your application.";
+            case ApplicationDao.ACCEPTED -> "Do the work, then choose 'Submit Completed Work'.";
+            case ApplicationDao.REJECTED -> "The employer went with someone else. Keep browsing gigs!";
+            case ApplicationDao.WORK_SUBMITTED -> "Waiting for the employer to approve your work.";
+            case ApplicationDao.EMPLOYER_APPROVED -> "After you get paid, choose 'Mark Payment as Received'.";
+            case ApplicationDao.PAYMENT_RECEIVED -> "Waiting for the employer to close the gig.";
+            case ApplicationDao.COMPLETED -> "All done! This job now counts in your work history.";
+            default -> "-";
+        };
+    }
+
+    private void displayApplicationTable(List<MyApplication> apps, String title){
+        System.out.println("\n=====================" + title + "========================");
+        if (apps.isEmpty()) {
+            System.out.println("-- No Records Found");
+            return;
+        }
+
+        // column widths: ID, GIG, EMPLOYER, PAY, APPLIED, STATUS
+        String border = "+" + "-".repeat(6) + "+" + "-".repeat(24) + "+" + "-".repeat(20)
+                + "+" + "-".repeat(14) + "+" + "-".repeat(12) + "+" + "-".repeat(25) + "+";
+        String format = "| %-4s | %-22s | %-18s | %12s | %-10s | %-23s |%n";
+
+        System.out.println(border);
+        System.out.printf(format, "ID", "GIG", "EMPLOYER", "PAY (PHP)", "APPLIED", "STATUS");
+        System.out.println(border);
+
+        for (MyApplication a : apps) {
+            System.out.printf(format,
+                    a.application_id(),
+                    cut(a.gig_title(), 22),
+                    cut(a.employer_name(), 18),
+                    cut(money(a.pay_amount()), 12),
+                    dateOnly(a.date_applied()),
+                    cut(a.status(), 23));
+        }
+
+        System.out.println(border);
+        System.out.println("Total: " + apps.size());
+    }
+
+    private MyApplication pickApplication(List<MyApplication> apps, String prompt){
+        int id = readIntInput(prompt);
+        if (id == 0) {
+            System.out.println(" -> Operation Cancelled.");
+            return null;
+        }
+
+        for (MyApplication a : apps) {
+            if (a.application_id() == id) {
+                return a;
+            }
+        }
+
+        System.out.println(" -> [ERROR] Application ID not found in the list above.");
+        return null;
+    }
+
+    private boolean confirm(String question){
+        System.out.print(question + " Type YES to confirm: ");
+        return scanner.nextLine().trim().equals("YES");
+    }
+
+    private String dateOnly(String timestamp){
+        if (timestamp == null) return "";
+        return timestamp.length() >= 10 ? timestamp.substring(0, 10) : timestamp;
+    }
+
+    // ------------------------------------------------------------------
+    // WORK HISTORY & EARNINGS
+    // ------------------------------------------------------------------
+
+    private void viewWorkHistoryAndEarnings(User student){
+        List<WorkEntry> history = appDao.getWorkHistory(student.user_id());
+        List<MyApplication> allApplications = appDao.getByStudent(student.user_id(), null);
+        List<Review> reviews = reviewDao.getReviewsForUser(student.user_id());
+        double avgRating = reviewDao.getAverageRating(student.user_id());
+
+        // earned = completed & closed jobs only, so the figure is the verified one
+        double totalEarned = 0;
+        for (WorkEntry w : history) {
+            totalEarned += w.pay_amount();
+        }
+
+        // in progress = accepted, but not completed & closed yet
+        int inProgressCount = 0;
+        double inProgressPay = 0;
+        for (MyApplication a : allApplications) {
+            String status = a.status();
+            if (ApplicationDao.ACCEPTED.equals(status)
+                    || ApplicationDao.WORK_SUBMITTED.equals(status)
+                    || ApplicationDao.EMPLOYER_APPROVED.equals(status)
+                    || ApplicationDao.PAYMENT_RECEIVED.equals(status)) {
+                inProgressCount++;
+                inProgressPay += a.pay_amount();
+            }
+        }
+
+        System.out.println("\n============== EARNINGS SUMMARY ==============");
+        System.out.println("Total earned (completed jobs): PHP " + money(totalEarned));
+        System.out.println("Jobs completed               : " + history.size());
+        System.out.println("In progress                  : " + inProgressCount
+                + (inProgressCount > 0 ? " (PHP " + money(inProgressPay) + " expected)" : ""));
+        if (avgRating < 0) {
+            System.out.println("Average rating               : No ratings yet");
+        } else {
+            System.out.println(String.format("Average rating               : %.1f / 5 (%d review%s)",
+                    avgRating, reviews.size(), reviews.size() == 1 ? "" : "s"));
+        }
+        System.out.println("==============================================");
+
+        displayWorkHistoryTable(history);
+
+        System.out.println("\nLatest reviews from employers:");
+        if (reviews.isEmpty()) {
+            System.out.println("  (none yet)");
+        } else {
+            int shown = Math.min(reviews.size(), 5);
+            for (int i = 0; i < shown; i++) {
+                Review r = reviews.get(i);
+                String comment = (r.comment() == null || r.comment().isBlank()) ? "" : " - \"" + r.comment() + "\"";
+                System.out.println("  - " + r.rating() + "/5 from " + r.reviewer_name()
+                        + " for '" + r.gig_title() + "'" + comment);
+            }
+        }
+    }
+
+    private void displayWorkHistoryTable(List<WorkEntry> history){
+        System.out.println("\n=====================" + " WORK HISTORY " + "========================");
+        if (history.isEmpty()) {
+            System.out.println("-- No completed jobs yet.");
+            return;
+        }
+
+        // column widths: NO, GIG, EMPLOYER, PAY, COMPLETED
+        String border = "+" + "-".repeat(6) + "+" + "-".repeat(26) + "+" + "-".repeat(22)
+                + "+" + "-".repeat(14) + "+" + "-".repeat(12) + "+";
+        String format = "| %-4s | %-24s | %-20s | %12s | %-10s |%n";
+
+        System.out.println(border);
+        System.out.printf(format, "NO", "GIG", "EMPLOYER", "PAY (PHP)", "COMPLETED");
+        System.out.println(border);
+
+        int number = 1;
+        for (WorkEntry w : history) {
+            System.out.printf(format,
+                    number++,
+                    cut(w.gig_title(), 24),
+                    cut(w.employer_name(), 20),
+                    cut(money(w.pay_amount()), 12),
+                    dateOnly(w.date_completed()));
+        }
+
+        System.out.println(border);
+        System.out.println("Total: " + history.size());
     }
 
     // ------------------------------------------------------------------

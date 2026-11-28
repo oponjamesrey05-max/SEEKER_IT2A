@@ -1,6 +1,7 @@
 package com.scc.dao;
 
 import com.scc.model.Application;
+import com.scc.model.MyApplication;
 import com.scc.model.WorkEntry;
 
 import java.sql.*;
@@ -214,6 +215,80 @@ public class ApplicationDao {
             } else {
                 System.err.println("Error submitting application: " + e.getMessage());
             }
+        }
+        return false;
+    }
+
+    /** All of this student's applications, newest first. Pass a status to filter, or null for every status. */
+    public List<MyApplication> getByStudent(int studentId, String status){
+        List<MyApplication> list = new ArrayList<>();
+
+        String sql = "SELECT a.application_id, a.gig_id, g.title AS gig_title, u.full_name AS employer_name, "
+                + "g.pay_amount, g.deadline, a.date_applied, a.status, a.message "
+                + "FROM Applications a "
+                + "JOIN Gigs g ON a.gig_id = g.gig_id "
+                + "JOIN Users u ON g.employer_id = u.user_id "
+                + "WHERE a.student_id = ? "
+                + (status != null ? "AND a.status = ? " : "")
+                + "ORDER BY a.application_id DESC";
+
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(sql)) {
+
+            pstmt.setInt(1, studentId);
+            if (status != null) {
+                pstmt.setString(2, status);
+            }
+
+            try (ResultSet rs = pstmt.executeQuery()) {
+                while (rs.next()) {
+                    list.add(new MyApplication(
+                            rs.getInt("application_id"),
+                            rs.getInt("gig_id"),
+                            rs.getString("gig_title"),
+                            rs.getString("employer_name"),
+                            rs.getDouble("pay_amount"),
+                            rs.getString("deadline"),
+                            rs.getString("date_applied"),
+                            rs.getString("status"),
+                            rs.getString("message")
+                    ));
+                }
+            }
+        } catch (SQLException e) {
+            System.err.println("Error fetching your applications: " + e.getMessage());
+        }
+        return list;
+    }
+
+    /** Accepted -> Work Submitted. */
+    public boolean submitWork(int applicationId, int studentId){
+        return studentTransition(applicationId, studentId, ACCEPTED, WORK_SUBMITTED);
+    }
+
+    /** Employer Approved -> Payment Marked Received. */
+    public boolean markPaymentReceived(int applicationId, int studentId){
+        return studentTransition(applicationId, studentId, EMPLOYER_APPROVED, PAYMENT_RECEIVED);
+    }
+
+    private boolean studentTransition(int applicationId, int studentId, String from, String to){
+        String sql = "UPDATE Applications SET status = ? "
+                + "WHERE application_id = ? AND student_id = ? AND status = ?";
+
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(sql)) {
+
+            pstmt.setString(1, to);
+            pstmt.setInt(2, applicationId);
+            pstmt.setInt(3, studentId);
+            pstmt.setString(4, from);
+
+            if (pstmt.executeUpdate() > 0) return true;
+
+            System.out.println(" -> [ERROR] This application is no longer '" + from + "'.");
+
+        } catch (SQLException e) {
+            System.err.println("Error updating application: " + e.getMessage());
         }
         return false;
     }

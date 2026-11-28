@@ -1,13 +1,17 @@
 package com.scc.ui;
 
 import com.scc.dao.ActivityLogDao;
+import com.scc.dao.AppealDao;
 import com.scc.dao.ApplicationDao;
+import com.scc.dao.DisputeDao;
 import com.scc.dao.GigDao;
 import com.scc.dao.ReviewDao;
 import com.scc.dao.StudentProfileDao;
 import com.scc.dao.VerificationDao;
 import com.scc.model.GigListing;
 import com.scc.model.MyApplication;
+import com.scc.model.PaymentDispute;
+import com.scc.model.RatingAppeal;
 import com.scc.model.Review;
 import com.scc.model.StudentProfile;
 import com.scc.model.User;
@@ -18,6 +22,7 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Scanner;
+import java.util.Set;
 
 /**
  * Student Freelancer menu. UI only for now: every option is a placeholder
@@ -34,6 +39,8 @@ public class StudentMenu {
     private final GigDao gigDao = new GigDao();
     private final ApplicationDao appDao = new ApplicationDao();
     private final VerificationDao verificationDao = new VerificationDao();
+    private final DisputeDao disputeDao = new DisputeDao();
+    private final AppealDao appealDao = new AppealDao();
 
     public StudentMenu(Scanner scanner){
         this.scanner = scanner;
@@ -49,7 +56,8 @@ public class StudentMenu {
             System.out.println("2. Browse Gigs");
             System.out.println("3. My Applications");
             System.out.println("4. Work History & Earnings");
-            System.out.println("5. Logout");
+            System.out.println("5. Disputes & Appeals");
+            System.out.println("6. Logout");
             System.out.print("Enter Choice: ");
 
             switch (scanner.nextLine().trim()){
@@ -57,7 +65,8 @@ public class StudentMenu {
                 case "2" -> browseGigsMenu(student);
                 case "3" -> applicationsMenu(student);
                 case "4" -> viewWorkHistoryAndEarnings(student);
-                case "5" -> {
+                case "5" -> disputesAndAppealsMenu(student);
+                case "6" -> {
                     loggedIn = false;
                     logDao.logAction(student.user_id(), "LOGOUT",
                             "Student [" + student.user_id() + "] logged out");
@@ -773,6 +782,181 @@ public class StudentMenu {
 
         System.out.println(border);
         System.out.println("Total: " + history.size());
+    }
+
+    // ------------------------------------------------------------------
+    // DISPUTES & APPEALS
+    // ------------------------------------------------------------------
+
+    private void disputesAndAppealsMenu(User student){
+        boolean back = false;
+
+        while (!back){
+            System.out.println("\n--- DISPUTES & APPEALS ---");
+            System.out.println("1. Report a Payment Dispute");
+            System.out.println("2. Appeal a Rating");
+            System.out.println("3. View My Disputes & Appeals");
+            System.out.println("0. Back");
+            System.out.print("Enter choice: ");
+
+            switch (scanner.nextLine().trim()){
+                case "1" -> reportPaymentDispute(student);
+                case "2" -> appealRating(student);
+                case "3" -> viewMyDisputesAndAppeals(student);
+                case "0" -> back = true;
+                default -> System.out.println(" -- [ERROR] Invalid Option.");
+            }
+        }
+    }
+
+    private void reportPaymentDispute(User student){
+        List<MyApplication> eligible = new ArrayList<>();
+        for (MyApplication a : appDao.getByStudent(student.user_id(), null)) {
+            if (DisputeDao.canDispute(a.status())) {
+                eligible.add(a);
+            }
+        }
+
+        displayApplicationTable(eligible, " JOBS YOU CAN REPORT A PAYMENT PROBLEM FOR ");
+
+        if (eligible.isEmpty()) {
+            System.out.println("(You can report a payment dispute once an employer has approved your work.)");
+            return;
+        }
+
+        MyApplication app = pickApplication(eligible, "Enter Application ID to report (or 0 to cancel): ");
+        if (app == null) {
+            return;
+        }
+
+        String reason = readReason("What is the problem? (0 to cancel): ");
+        if (reason == null) {
+            System.out.println(" -> Operation Cancelled.");
+            return;
+        }
+
+        if (!confirm("Send this dispute to the Student Employment Liaison?")) {
+            System.out.println(" -> Operation Cancelled.");
+            return;
+        }
+
+        if (disputeDao.fileDispute(app.application_id(), student.user_id(), reason)) {
+            System.out.println(" -- Dispute sent. The Liaison will review it.");
+            logDao.logAction(student.user_id(), "DISPUTE_FILED",
+                    "Student [" + student.user_id() + "] filed a payment dispute on application "
+                            + app.application_id() + " (gig '" + app.gig_title() + "')");
+        }
+    }
+
+    private void appealRating(User student){
+        Set<Integer> appealed = appealDao.getAppealedReviewIds(student.user_id());
+        List<Review> eligible = new ArrayList<>();
+        for (Review r : reviewDao.getReviewsForUser(student.user_id())) {
+            if (!appealed.contains(r.review_id())) {
+                eligible.add(r);
+            }
+        }
+
+        displayRatingTable(eligible, " RATINGS YOU CAN APPEAL ");
+
+        if (eligible.isEmpty()) {
+            System.out.println("(Ratings from employers show up here. Each rating can be appealed once.)");
+            return;
+        }
+
+        int id = readIntInput("Enter Review ID to appeal (or 0 to cancel): ");
+        if (id == 0) {
+            System.out.println(" -> Operation Cancelled.");
+            return;
+        }
+
+        Review review = null;
+        for (Review r : eligible) {
+            if (r.review_id() == id) {
+                review = r;
+                break;
+            }
+        }
+
+        if (review == null) {
+            System.out.println(" -> [ERROR] Review ID not found in the list above.");
+            return;
+        }
+
+        String reason = readReason("Why is this rating unfair? (0 to cancel): ");
+        if (reason == null) {
+            System.out.println(" -> Operation Cancelled.");
+            return;
+        }
+
+        if (!confirm("Send this appeal to the Student Employment Liaison?")) {
+            System.out.println(" -> Operation Cancelled.");
+            return;
+        }
+
+        if (appealDao.fileAppeal(review.review_id(), student.user_id(), reason)) {
+            System.out.println(" -- Appeal sent. The Liaison will review it.");
+            logDao.logAction(student.user_id(), "APPEAL_FILED",
+                    "Student [" + student.user_id() + "] appealed review " + review.review_id()
+                            + " (" + review.rating() + "/5 for gig '" + review.gig_title() + "')");
+        }
+    }
+
+    private void viewMyDisputesAndAppeals(User student){
+        List<PaymentDispute> disputes = disputeDao.getByUser(student.user_id());
+        List<RatingAppeal> appeals = appealDao.getByStudent(student.user_id());
+
+        DisputeTables.printDisputes(disputes, " MY PAYMENT DISPUTES ");
+        DisputeTables.printAppeals(appeals, " MY RATING APPEALS ");
+        DisputeTables.printDecisions(disputes, appeals);
+    }
+
+    private void displayRatingTable(List<Review> reviews, String title){
+        System.out.println("\n=====================" + title + "========================");
+        if (reviews.isEmpty()) {
+            System.out.println("-- No Records Found");
+            return;
+        }
+
+        // column widths: ID, GIG, FROM, RATING, COMMENT
+        String border = "+" + "-".repeat(6) + "+" + "-".repeat(24) + "+" + "-".repeat(20)
+                + "+" + "-".repeat(8) + "+" + "-".repeat(32) + "+";
+        String format = "| %-4s | %-22s | %-18s | %-6s | %-30s |%n";
+
+        System.out.println(border);
+        System.out.printf(format, "ID", "GIG", "FROM", "RATING", "COMMENT");
+        System.out.println(border);
+
+        for (Review r : reviews) {
+            System.out.printf(format,
+                    r.review_id(),
+                    cut(r.gig_title(), 22),
+                    cut(r.reviewer_name(), 18),
+                    r.rating() + "/5",
+                    cut(r.comment(), 30));
+        }
+
+        System.out.println(border);
+        System.out.println("Total: " + reviews.size());
+    }
+
+    /** Returns the reason typed (up to 300 characters), or null if the student typed 0 to cancel. */
+    private String readReason(String prompt){
+        while (true) {
+            System.out.print(prompt);
+            String input = scanner.nextLine().trim();
+
+            if (input.equals("0")) return null;
+            if (input.isEmpty()) {
+                System.out.println(" -> [ERROR] Please explain the problem.");
+                continue;
+            }
+            if (input.length() > 300) {
+                System.out.println(" -> [ERROR] Too long (" + input.length() + " characters). Maximum is 300.");
+                continue;
+            }
+            return input;
+        }
     }
 
     // ------------------------------------------------------------------

@@ -18,13 +18,18 @@ public class GigDao {
     public static final String STATUS_FILLED = "Filled";
     public static final String STATUS_COMPLETED = "Completed";
     public static final String STATUS_CLOSED = "Closed";
+    public static final String STATUS_PENDING_REVIEW = "Pending Review";
+    public static final String STATUS_REJECTED = "Rejected";
 
-    /**
-     * Status a newly posted gig starts with. It is "Open" for now because the
-     * Liaison's review screen does not exist yet. Once it does, change this to
-     * "Pending Review" so gigs only go live after the Liaison approves them.
-     */
-    public static final String INITIAL_STATUS = STATUS_OPEN;
+    /** A new gig waits for the Student Employment Liaison's approval before students can see it. */
+    public static final String INITIAL_STATUS = STATUS_PENDING_REVIEW;
+
+    /** Gigs in these statuses can still be edited or closed by their employer. */
+    public static boolean canEditOrClose(String status){
+        return STATUS_OPEN.equals(status)
+                || STATUS_PENDING_REVIEW.equals(status)
+                || STATUS_REJECTED.equals(status);
+    }
 
     private static final String SELECT_GIGS =
             "SELECT gig_id, employer_id, title, category, description, pay_amount, deadline, status, date_posted FROM Gigs ";
@@ -86,11 +91,15 @@ public class GigDao {
         return gigs;
     }
 
-    /** Edits a gig. Only the owner can edit it, and only while it is still Open. */
+    /**
+     * Edits a gig. Only the owner can edit it, and only while it is Open, Pending Review
+     * or Rejected. Every edit sends the gig back to the Liaison for review.
+     */
     public boolean updateGig(int gigId, int employerId, String title, String category,
                              String description, double pay, String deadline){
-        String sql = "UPDATE Gigs SET title = ?, category = ?, description = ?, pay_amount = ?, deadline = ? "
-                + "WHERE gig_id = ? AND employer_id = ? AND status = 'Open'";
+        String sql = "UPDATE Gigs SET title = ?, category = ?, description = ?, pay_amount = ?, deadline = ?, "
+                + "status = 'Pending Review' "
+                + "WHERE gig_id = ? AND employer_id = ? AND status IN ('Open', 'Pending Review', 'Rejected')";
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement pstmt = conn.prepareStatement(sql)) {
@@ -111,9 +120,10 @@ public class GigDao {
         }
     }
 
-    /** Soft delete: the row stays, its status becomes Closed. Only Open gigs can be closed. */
+    /** Soft delete: the row stays, its status becomes Closed. Works for Open, Pending Review and Rejected gigs. */
     public boolean closeGig(int gigId, int employerId){
-        String sql = "UPDATE Gigs SET status = 'Closed' WHERE gig_id = ? AND employer_id = ? AND status = 'Open'";
+        String sql = "UPDATE Gigs SET status = 'Closed' WHERE gig_id = ? AND employer_id = ? "
+                + "AND status IN ('Open', 'Pending Review', 'Rejected')";
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement pstmt = conn.prepareStatement(sql)) {
@@ -128,10 +138,11 @@ public class GigDao {
         }
     }
 
-    /** Closes every Open gig of this employer whose deadline has passed. Returns how many, or -1 on failure. */
+    /** Closes every unfinished gig (Open, Pending Review or Rejected) whose deadline has passed. Returns how many, or -1 on failure. */
     public int closeExpiredGigs(int employerId){
         String sql = "UPDATE Gigs SET status = 'Closed' "
-                + "WHERE employer_id = ? AND status = 'Open' AND deadline < date('now', 'localtime')";
+                + "WHERE employer_id = ? AND status IN ('Open', 'Pending Review', 'Rejected') "
+                + "AND deadline < date('now', 'localtime')";
 
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement pstmt = conn.prepareStatement(sql)) {

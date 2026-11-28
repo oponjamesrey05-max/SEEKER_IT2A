@@ -60,6 +60,18 @@ public class DatabaseInitializer {
                         + "FOREIGN KEY (employer_id) REFERENCES Users(user_id)"
                         + ")");
 
+        createTable("Gig_Approvals",
+                "CREATE TABLE IF NOT EXISTS Gig_Approvals ("
+                        + "approval_id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                        + "gig_id INTEGER NOT NULL UNIQUE, "
+                        + "decision TEXT NOT NULL, "
+                        + "remarks TEXT, "
+                        + "reviewed_by INTEGER NOT NULL, "
+                        + "date_reviewed DATETIME DEFAULT (datetime('now', 'localtime')), "
+                        + "FOREIGN KEY (gig_id) REFERENCES Gigs(gig_id), "
+                        + "FOREIGN KEY (reviewed_by) REFERENCES Users(user_id)"
+                        + ")");
+
         createTable("Applications",
                 "CREATE TABLE IF NOT EXISTS Applications ("
                         + "application_id INTEGER PRIMARY KEY AUTOINCREMENT, "
@@ -87,6 +99,41 @@ public class DatabaseInitializer {
                         + "FOREIGN KEY (gig_id) REFERENCES Gigs(gig_id), "
                         + "FOREIGN KEY (reviewer_id) REFERENCES Users(user_id), "
                         + "FOREIGN KEY (reviewee_id) REFERENCES Users(user_id)"
+                        + ")");
+
+        createTable("Payment_Disputes",
+                "CREATE TABLE IF NOT EXISTS Payment_Disputes ("
+                        + "dispute_id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                        + "application_id INTEGER NOT NULL, "
+                        + "filed_by INTEGER NOT NULL, "
+                        + "reason TEXT NOT NULL, "
+                        + "status TEXT NOT NULL DEFAULT 'Open', "
+                        + "outcome TEXT, "
+                        + "resolution TEXT, "
+                        + "resolved_by INTEGER, "
+                        + "date_filed DATETIME DEFAULT (datetime('now', 'localtime')), "
+                        + "date_resolved DATETIME, "
+                        + "FOREIGN KEY (application_id) REFERENCES Applications(application_id), "
+                        + "FOREIGN KEY (filed_by) REFERENCES Users(user_id), "
+                        + "FOREIGN KEY (resolved_by) REFERENCES Users(user_id)"
+                        + ")");
+
+        createTable("Rating_Appeals",
+                "CREATE TABLE IF NOT EXISTS Rating_Appeals ("
+                        + "appeal_id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                        + "review_id INTEGER NOT NULL UNIQUE, "
+                        + "student_id INTEGER NOT NULL, "
+                        + "reason TEXT NOT NULL, "
+                        + "original_rating INTEGER NOT NULL, "
+                        + "new_rating INTEGER CHECK (new_rating BETWEEN 1 AND 5), "
+                        + "status TEXT NOT NULL DEFAULT 'Open', "
+                        + "resolution TEXT, "
+                        + "resolved_by INTEGER, "
+                        + "date_filed DATETIME DEFAULT (datetime('now', 'localtime')), "
+                        + "date_resolved DATETIME, "
+                        + "FOREIGN KEY (review_id) REFERENCES Reviews(review_id), "
+                        + "FOREIGN KEY (student_id) REFERENCES Users(user_id), "
+                        + "FOREIGN KEY (resolved_by) REFERENCES Users(user_id)"
                         + ")");
 
         createTable("activity_logs",

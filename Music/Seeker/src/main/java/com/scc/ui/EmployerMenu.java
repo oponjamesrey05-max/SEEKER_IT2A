@@ -2,11 +2,14 @@ package com.scc.ui;
 
 import com.scc.dao.ActivityLogDao;
 import com.scc.dao.ApplicationDao;
+import com.scc.dao.DisputeDao;
 import com.scc.dao.GigDao;
+import com.scc.dao.GigReviewDao;
 import com.scc.dao.ReviewDao;
 import com.scc.dao.StudentProfileDao;
 import com.scc.model.Application;
 import com.scc.model.Gig;
+import com.scc.model.PaymentDispute;
 import com.scc.model.Review;
 import com.scc.model.StudentProfile;
 import com.scc.model.User;
@@ -14,6 +17,7 @@ import com.scc.model.WorkEntry;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Scanner;
 
@@ -27,6 +31,8 @@ public class EmployerMenu {
     private final ReviewDao reviewDao = new ReviewDao();
     private final StudentProfileDao profileDao = new StudentProfileDao();
     private final ActivityLogDao logDao = new ActivityLogDao();
+    private final GigReviewDao gigReviewDao = new GigReviewDao();
+    private final DisputeDao disputeDao = new DisputeDao();
 
     public EmployerMenu(Scanner scanner){
         this.scanner = scanner;
@@ -41,14 +47,16 @@ public class EmployerMenu {
             System.out.println("1. Manage Gigs");
             System.out.println("2. Applicants & Work Progress");
             System.out.println("3. Rate Students");
-            System.out.println("4. Logout");
+            System.out.println("4. Payment Disputes");
+            System.out.println("5. Logout");
             System.out.print("Enter Choice: ");
 
             switch (scanner.nextLine().trim()){
                 case "1" -> manageGigsMenu(employer);
                 case "2" -> applicantsMenu(employer);
                 case "3" -> rateStudents(employer);
-                case "4" -> {
+                case "4" -> paymentDisputesMenu(employer);
+                case "5" -> {
                     loggedIn = false;
                     logDao.logAction(employer.user_id(), "LOGOUT",
                             "Employer [" + employer.user_id() + "] logged out");
@@ -140,14 +148,31 @@ public class EmployerMenu {
             return;
         }
 
-        System.out.println(" -- Gig posted successfully (ID " + gigId + ").");
+        System.out.println(" -- Gig posted (ID " + gigId + "). It goes live once the Student Employment Liaison approves it.");
         logDao.logAction(employer.user_id(), "GIG_POSTED",
                 "Employer [" + employer.user_id() + "] posted gig ID " + gigId + ": '" + title
                         + "' (" + category + ", PHP " + money(pay) + ", due " + deadline + ")");
     }
 
     private void viewMyGigs(User employer){
-        displayGigTable(gigDao.getByEmployer(employer.user_id()), " MY GIGS ");
+        List<Gig> gigs = gigDao.getByEmployer(employer.user_id());
+        displayGigTable(gigs, " MY GIGS ");
+
+        boolean anyRejected = false;
+        for (Gig g : gigs) {
+            if (GigDao.STATUS_REJECTED.equals(g.status())) {
+                if (!anyRejected) {
+                    System.out.println("\nRejected by the Liaison:");
+                    anyRejected = true;
+                }
+                String note = gigReviewDao.getRejectionNote(g.gig_id());
+                System.out.println("  - Gig " + g.gig_id() + " '" + cut(g.title(), 30) + "': "
+                        + (note == null || note.isBlank() ? "(no reason given)" : note));
+            }
+        }
+        if (anyRejected) {
+            System.out.println("Edit a rejected gig to fix it. It is then sent back for review.");
+        }
     }
 
     private void editGig(User employer){
@@ -163,8 +188,8 @@ public class EmployerMenu {
             return;
         }
 
-        if (!GigDao.STATUS_OPEN.equals(gig.status())) {
-            System.out.println(" -> [ERROR] Only Open gigs can be edited. This gig is " + gig.status() + ".");
+        if (!GigDao.canEditOrClose(gig.status())) {
+            System.out.println(" -> [ERROR] A " + gig.status() + " gig can't be edited.");
             return;
         }
 
@@ -186,7 +211,7 @@ public class EmployerMenu {
         if (deadline == null) { System.out.println(" -> Operation Cancelled."); return; }
 
         if (gigDao.updateGig(gig.gig_id(), employer.user_id(), title, category, description, pay, deadline)) {
-            System.out.println(" -- Gig ID " + gig.gig_id() + " updated.");
+            System.out.println(" -- Gig ID " + gig.gig_id() + " updated and sent to the Liaison for review.");
             logDao.logAction(employer.user_id(), "GIG_EDITED",
                     "Employer [" + employer.user_id() + "] edited gig ID " + gig.gig_id() + ": '" + title
                             + "' (" + category + ", PHP " + money(pay) + ", due " + deadline + ")");
@@ -209,8 +234,8 @@ public class EmployerMenu {
             return;
         }
 
-        if (!GigDao.STATUS_OPEN.equals(gig.status())) {
-            System.out.println(" -> [ERROR] Only Open gigs can be closed. This gig is " + gig.status() + ".");
+        if (!GigDao.canEditOrClose(gig.status())) {
+            System.out.println(" -> [ERROR] A " + gig.status() + " gig can't be closed.");
             return;
         }
 
@@ -464,6 +489,94 @@ public class EmployerMenu {
     }
 
     // ------------------------------------------------------------------
+    // PAYMENT DISPUTES
+    // ------------------------------------------------------------------
+
+    private void paymentDisputesMenu(User employer){
+        boolean back = false;
+
+        while (!back){
+            System.out.println("\n--- PAYMENT DISPUTES ---");
+            System.out.println("1. Report a Payment Dispute");
+            System.out.println("2. View My Payment Disputes");
+            System.out.println("0. Back");
+            System.out.print("Enter choice: ");
+
+            switch (scanner.nextLine().trim()){
+                case "1" -> reportPaymentDispute(employer);
+                case "2" -> viewMyDisputes(employer);
+                case "0" -> back = true;
+                default -> System.out.println(" -- [ERROR] Invalid Option.");
+            }
+        }
+    }
+
+    private void reportPaymentDispute(User employer){
+        List<Application> eligible = new ArrayList<>();
+        for (Application a : appDao.getByEmployer(employer.user_id(), null)) {
+            if (DisputeDao.canDispute(a.status())) {
+                eligible.add(a);
+            }
+        }
+
+        displayApplicationTable(eligible, " JOBS YOU CAN REPORT A PAYMENT PROBLEM FOR ");
+
+        if (eligible.isEmpty()) {
+            System.out.println("(You can report a payment dispute once you have approved a student's work.)");
+            return;
+        }
+
+        Application app = pickApplication(eligible, "Enter Application ID to report (or 0 to cancel): ");
+        if (app == null) {
+            return;
+        }
+
+        String reason = readReason("What is the problem? (0 to cancel): ");
+        if (reason == null) {
+            System.out.println(" -> Operation Cancelled.");
+            return;
+        }
+
+        if (!confirm("Send this dispute to the Student Employment Liaison?")) {
+            System.out.println(" -> Operation Cancelled.");
+            return;
+        }
+
+        if (disputeDao.fileDispute(app.application_id(), employer.user_id(), reason)) {
+            System.out.println(" -- Dispute sent. The Liaison will review it.");
+            logDao.logAction(employer.user_id(), "DISPUTE_FILED",
+                    "Employer [" + employer.user_id() + "] filed a payment dispute on application "
+                            + app.application_id() + " (" + app.student_name() + ", gig '" + app.gig_title() + "')");
+        }
+    }
+
+    private void viewMyDisputes(User employer){
+        List<PaymentDispute> disputes = disputeDao.getByUser(employer.user_id());
+
+        DisputeTables.printDisputes(disputes, " MY PAYMENT DISPUTES ");
+        DisputeTables.printDecisions(disputes, null);
+    }
+
+    /** Returns the reason typed (up to 300 characters), or null if the employer typed 0 to cancel. */
+    private String readReason(String prompt){
+        while (true) {
+            System.out.print(prompt);
+            String input = scanner.nextLine().trim();
+
+            if (input.equals("0")) return null;
+            if (input.isEmpty()) {
+                System.out.println(" -> [ERROR] Please explain the problem.");
+                continue;
+            }
+            if (input.length() > 300) {
+                System.out.println(" -> [ERROR] Too long (" + input.length() + " characters). Maximum is 300.");
+                continue;
+            }
+            return input;
+        }
+    }
+
+    // ------------------------------------------------------------------
     // TABLES
     // ------------------------------------------------------------------
 
@@ -476,8 +589,8 @@ public class EmployerMenu {
 
         // column widths: ID, TITLE, CATEGORY, PAY, DEADLINE, STATUS
         String border = "+" + "-".repeat(6) + "+" + "-".repeat(24) + "+" + "-".repeat(20)
-                + "+" + "-".repeat(14) + "+" + "-".repeat(12) + "+" + "-".repeat(12) + "+";
-        String format = "| %-4s | %-22s | %-18s | %12s | %-10s | %-10s |%n";
+                + "+" + "-".repeat(14) + "+" + "-".repeat(12) + "+" + "-".repeat(16) + "+";
+        String format = "| %-4s | %-22s | %-18s | %12s | %-10s | %-14s |%n";
 
         System.out.println(border);
         System.out.printf(format, "ID", "TITLE", "CATEGORY", "PAY (PHP)", "DEADLINE", "STATUS");
@@ -490,7 +603,7 @@ public class EmployerMenu {
                     cut(g.category(), 18),
                     cut(money(g.pay_amount()), 12),
                     cut(g.deadline(), 10),
-                    cut(g.status(), 10));
+                    cut(g.status(), 14));
         }
 
         System.out.println(border);
